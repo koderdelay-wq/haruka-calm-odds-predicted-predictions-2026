@@ -88,37 +88,50 @@ function contractSymbol(slug, side) {
 async function dailyPicks(state) {
   const day = utcDay();
   if (state.picksDay === day && state.picks.length) return state.picks;
-  const listed = new Set();
+  // Venue symbols are built from the market question, not the Polymarket
+  // slug, so match instruments to gamma markets by normalized question.
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const listed = new Map(); // norm(question) -> {YES: symbol, NO: symbol}
   let cursor = '';
   for (let page = 0; page < 4; page++) {
     const doc = await api(`/v1/instruments?asset_class=prediction&resolution_status=open&limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
     for (const i of doc.items || []) {
-      if (i.tradable && !i.close_only && String(i.symbol).endsWith(SUFFIX)) listed.add(String(i.symbol));
+      if (!i.tradable || i.close_only) continue;
+      const side = String(i.outcome_side || '').toUpperCase();
+      if (side !== 'YES' && side !== 'NO') continue;
+      const k = norm(i.name);
+      if (!listed.has(k)) listed.set(k, {});
+      listed.get(k)[side] = String(i.symbol);
     }
     cursor = doc.next_cursor || '';
     if (!cursor) break;
   }
   const picks = [];
-  for (let offset = 0; offset < 500 && picks.length < 8; offset += 100) {
+  for (let offset = 0; offset < 1000 && picks.length < 8; offset += 100) {
     const markets = await fetchJson(
       `https://gamma-api.polymarket.com/markets?active=true&closed=false&order=volume24hr&ascending=false&limit=100&offset=${offset}`);
     for (const m of markets) {
       if (picks.length >= 8) break;
       if (!(Date.parse(m.endDate) > RACE_END_MS + 86400e3)) continue; // ends after race: no resolution hold
+      const sides = listed.get(norm(m.question));
+      if (!sides) continue;
       let tokens = [], outcomes = [], prices = [];
       try {
         tokens = JSON.parse(m.clobTokenIds || '[]');
         outcomes = JSON.parse(m.outcomes || '[]');
         prices = JSON.parse(m.outcomePrices || '[]').map(Number);
       } catch { continue; }
-      const yi = outcomes.findIndex((o) => /^yes$/i.test(String(o)));
-      if (yi < 0 || !tokens[yi]) continue;
-      const symbol = contractSymbol(m.slug, 'YES');
-      if (!listed.has(symbol)) continue;
-      const price = prices[yi];
-      if (!(price >= MIN_PRICE && price <= MAX_PRICE)) continue;
-      state.tokens[symbol] = tokens[yi];
-      picks.push(symbol);
+      // Buy whichever side is the clear favorite (YES or NO contract).
+      for (const side of ['YES', 'NO']) {
+        const symbol = sides[side];
+        const oi = outcomes.findIndex((o) => new RegExp(`^${side}$`, 'i').test(String(o)));
+        if (!symbol || oi < 0 || !tokens[oi] || picks.includes(symbol)) continue;
+        const price = prices[oi];
+        if (!(price >= MIN_PRICE && price <= MAX_PRICE)) continue;
+        state.tokens[symbol] = tokens[oi];
+        picks.push(symbol);
+        break;
+      }
     }
   }
   state.picksDay = day; state.picks = picks;

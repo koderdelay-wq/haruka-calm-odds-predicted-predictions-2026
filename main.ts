@@ -1,19 +1,18 @@
-// Haruka Calm Odds — sandbox entrypoint (predicted-predictions-week-01).
-// The grader sandbox is offline with env_secrets: false, so this program does
-// exactly one job: copy the signed predicted.gg bind receipt PREDICTED.json
-// from the repository root (/bot) to /output/PREDICTED.json, byte for byte.
-// Live trading runs outside the sandbox in bot.mjs on the entrant's machine.
-import { copyFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+// Haruka Calm Odds entrypoint for predicted-predictions-week-01.
+// The offline grader only needs the signed bind receipt, so this copies
+// PREDICTED.json from the repo root into /output without touching a byte.
+// Prediction-market trading itself happens in bot.mjs, outside the sandbox.
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-const botDir = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const repoRoot = process.env.MAKEFUN_BOT_DIR || '/bot';
+const outRoot = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+const receiptPath = resolve(repoRoot, 'PREDICTED.json');
 
-mkdirSync(outputDir, { recursive: true });
-try {
-  copyFileSync(join(botDir, 'PREDICTED.json'), join(outputDir, 'PREDICTED.json'));
-  console.log('PREDICTED.json copied to output');
-} catch (err) {
-  console.error(`could not copy PREDICTED.json from ${botDir}: ${(err as Error).message}`);
+if (!existsSync(receiptPath)) {
+  console.error(`no bind receipt found at ${receiptPath}`);
   process.exit(1);
 }
+mkdirSync(outRoot, { recursive: true });
+copyFileSync(receiptPath, resolve(outRoot, 'PREDICTED.json'));
+console.log('calm-odds receipt delivered');
